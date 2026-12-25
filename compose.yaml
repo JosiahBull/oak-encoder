@@ -1,0 +1,46 @@
+# TrueNAS deployment template. Load the selected image before starting the app.
+x-base: &base
+  image: ghcr.io/josiahbull/oak-encoder:${REVISION:?Set REVISION}
+  pull_policy: never
+  user: "568:3003"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  init: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=96m"]
+services:
+  worker:
+    <<: *base
+    network_mode: none
+    stop_grace_period: 45s
+    cpus: 3.0
+    cpuset: "16-23"
+    mem_limit: 5g
+    pids_limit: 180
+    volumes:
+      - ${BASE}/state:/state
+      - ${BASE}/status:/status
+      - ${MEDIA}/tv:/mnt/PlexMedia/tv
+      - ${MEDIA}/movies:/mnt/PlexMedia/movies
+      - ${SUBS}:/subs:ro
+  web:
+    <<: *base
+    command: ["oak_encoder.web"]
+    volumes:
+      - ${BASE}/status:/status:ro
+    networks:
+      proxy-encoder:
+        ipv4_address: ${WEB_IP}
+        aliases: [web-encoder]
+    cpus: 0.5
+    mem_limit: 192m
+    pids_limit: 40
+    healthcheck:
+      test: ["CMD","python","-c","from urllib.request import urlopen;urlopen('http://127.0.0.1:8080/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  proxy-encoder:
+    external: true

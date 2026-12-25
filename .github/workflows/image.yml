@@ -1,0 +1,24 @@
+name: Test and publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run the Linux tests
+        run: docker build --build-arg REVISION="$GITHUB_SHA" -t ghcr.io/josiahbull/oak-encoder:"$GITHUB_SHA" .
+      - name: Publish private image
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push ghcr.io/josiahbull/oak-encoder:"$GITHUB_SHA"

@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!oak_encoder/
+!oak_encoder/*.py
+!oak_encoder/*.html
+!tests/
+!tests/*.py
+**/__pycache__
