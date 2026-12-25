@@ -1,6 +1,6 @@
-# TrueNAS deployment template. Load the selected image before starting the app.
+# TrueNAS deployment template. Pull the image explicitly through TrueNAS before deployment or an upgrade.
 x-base: &base
-  image: ghcr.io/josiahbull/oak-encoder:${REVISION:?Set REVISION}
+  image: ghcr.io/josiahbull/oak-encoder:latest
   pull_policy: never
   user: "568:3003"
   read_only: true
