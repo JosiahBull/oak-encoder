@@ -7,6 +7,11 @@ from oak_encoder import engine, governor
 
 
 class BudgetTests(unittest.TestCase):
+    def test_hybrid(self):
+        with patch.object(governor, "group", lambda n: n // 2), patch.object(
+                governor, "frequency", lambda n: 5 if n < 2 else 4):
+            self.assertEqual(governor.spread(range(6)), [2,4,3,5,0,1])
+
     def test_cool_and_hot(self):
         budget = governor.Budget(range(28))
         budget.adjust(60, False, 0)
@@ -16,9 +21,9 @@ class BudgetTests(unittest.TestCase):
         budget.adjust(75, True, 2)
         self.assertEqual(budget.count, 2)
         budget.adjust(60, False, 3)
-        budget.adjust(60, False, 17)
+        budget.adjust(75, False, 6)
         self.assertEqual(budget.count, 2)
-        for t in range(18, 200, 15):
+        for t in range(7, 60, 4):
             budget.adjust(60, False, t)
         self.assertEqual(budget.count, 28)
 

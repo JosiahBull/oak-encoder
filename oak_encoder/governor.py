@@ -11,10 +11,29 @@ def frequency(cpu):
         return 0
 
 
+def group(cpu):
+    try:
+        return Path(f"/sys/devices/system/cpu/cpu{cpu}/cache/index2/shared_cpu_list").read_text().strip()
+    except OSError:
+        return str(cpu)
+
+
+def spread(available):
+    # Distribute load over L2 clusters before filling any individual cluster.
+    used = {}
+    ranked = []
+    for cpu in sorted(available):
+        cluster = group(cpu)
+        rank = used.get(cluster, 0)
+        ranked.append((frequency(cpu), rank, cpu))
+        used[cluster] = rank + 1
+    return [cpu for _, _, cpu in sorted(ranked)]
+
+
 class Budget:
     def __init__(self, available):
         # Prefer efficiency cores when shedding load on hybrid CPUs.
-        self.order = sorted(sorted(available), key=frequency)
+        self.order = spread(available)
         self.total = self.count = len(self.order)
         self.minimum = min(2, self.total)
         self.cool_since = None
@@ -24,10 +43,10 @@ class Budget:
             self.count = self.minimum
         elif temp >= 79:
             self.count = max(self.minimum, self.count // 2)
-        elif temp < 74 and self.count < self.total:
+        elif temp < 76 and self.count < self.total:
             if self.cool_since is None:
                 self.cool_since = now
-            if now - self.cool_since >= 15:
+            if now - self.cool_since >= 4:
                 self.count = min(self.total, self.count + max(2, self.count // 3))
                 self.cool_since = now
             return
