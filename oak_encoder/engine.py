@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 import json
 import math
 import os
@@ -213,7 +214,7 @@ def _validate(src, dst, width, height, hdr, frames):
              "Container duration changed")
 
 
-def _media_pass(args, checkpoint, progress, duration, phase, copied, pass_fds=()):
+def _media_pass(args, checkpoint, progress, duration, phase, copied, pass_fds=(), frame_rate=0):
     stats, final = {}, {}
 
     def report(line):
@@ -226,8 +227,10 @@ def _media_pass(args, checkpoint, progress, duration, phase, copied, pass_fds=()
         try:
             frame = int(stats.get("frame", "0"))
             usec = int(stats["out_time_us"]) if stats.get("out_time_us", "").isdigit() else 0
+            # Muxer timestamps can be missing or far ahead of the picture.
+            seconds = frame / frame_rate if frame_rate > 0 else usec / 1e6
             update = dict(phase=phase, duration=duration, frame=frame, out_time_us=usec,
-                          percent=min(100., round(usec / (duration * 10000), 2)),
+                          percent=min(100., round(seconds * 100 / duration, 4)),
                           speed=stats.get("speed", "").strip(),
                           fps=float(stats["fps"]) if stats.get("fps", "").replace(".", "").isdigit() else 0,
                           total_size=int(stats["total_size"]) if stats.get("total_size", "").isdigit() else 0)
@@ -292,7 +295,9 @@ def encode(source: Path, dest: Path, *, downscale: bool, config: dict, checkpoin
     _require(not os.path.lexists(dest), "Staging path already exists")
     _require(source.suffix.lower() in (".mkv", ".mp4"), "Unsupported container")
     mux = "mp4" if source.suffix.lower() == ".mp4" else "matroska"
-    threads = str(max(1, min(32, int(config.get("threads", 3)))))
+    pool = max(1, int(config.get("threads", len(os.sched_getaffinity(0)))))
+    threads = str(min(12, pool))
+    parallel_frames = 4 if pool >= 16 else 2
     crf = float(config.get("crf_uhd", 20) if downscale else config.get("crf_hd", 18))
     savings = float(config.get("min_savings", .1))
     preset = config.get("preset", "medium")
@@ -306,6 +311,10 @@ def encode(source: Path, dest: Path, *, downscale: bool, config: dict, checkpoin
     _require(math.isfinite(duration), "Invalid duration")
     v = _video(src)
     width, height, hdr, filters = _plan(v, downscale)
+    try:
+        rate = float(Fraction(v.get("avg_frame_rate", "0")))
+    except (ValueError, ZeroDivisionError):
+        rate = 0
     copied = sum(s["codec_type"] in ("audio", "subtitle") for s in src["streams"])
     base = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
             "-progress", "pipe:1", "-stats_period", "3", "-threads", threads,
@@ -315,7 +324,7 @@ def encode(source: Path, dest: Path, *, downscale: bool, config: dict, checkpoin
            "-map_chapters", "0", "-c", "copy", "-c:v:0", "libx265",
            "-filter:v:0", filters, "-fps_mode:v:0", "passthrough",
            "-pix_fmt:v:0", "yuv420p10le", "-preset:v:0", preset, "-crf:v:0", str(crf),
-           "-x265-params:v:0", f"pools={threads}:frame-threads=2:log-level=none"]
+           "-x265-params:v:0", f"pools={pool}:frame-threads={parallel_frames}:log-level=none"]
     if hdr:
         cmd += ["-color_trc:v:0", "bt709", "-colorspace:v:0", "bt709",
                 "-color_primaries:v:0", "bt709", "-color_range:v:0", "tv"]
@@ -335,7 +344,7 @@ def encode(source: Path, dest: Path, *, downscale: bool, config: dict, checkpoin
         try:
             descriptor = f"/proc/self/fd/{fd}" if Path("/proc/self/fd").exists() else f"/dev/fd/{fd}"
             cmd += ["-y", "-f", mux, descriptor]
-            frames, hashes = _media_pass(cmd, checkpoint, progress, duration, "encode", copied, (fd,))
+            frames, hashes = _media_pass(cmd, checkpoint, progress, duration, "encode", copied, (fd,), rate)
             size = os.fstat(fd).st_size
             _require(0 < size < original.st_size and size <= original.st_size * (1 - savings),
                      f"Insufficient savings ({original.st_size} to {size} bytes)")
@@ -346,7 +355,7 @@ def encode(source: Path, dest: Path, *, downscale: bool, config: dict, checkpoin
                                     threads, checkpoint, progress)
             decode = [*base, *_input(dest, mux), "-map", "0:v:0", "-fps_mode", "passthrough",
                       "-f", "null", "-"]
-            decoded, saved = _media_pass(decode, checkpoint, progress, duration, "decode", copied)
+            decoded, saved = _media_pass(decode, checkpoint, progress, duration, "decode", copied, frame_rate=rate)
             _require(decoded == frames, "Decoded frame count mismatch")
             _require(hashes == saved, "Copied audio or subtitle payload changed")
             checkpoint(None)

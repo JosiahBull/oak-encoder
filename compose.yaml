@@ -14,8 +14,7 @@ services:
     <<: *base
     network_mode: none
     stop_grace_period: 45s
-    cpus: 3.0
-    cpuset: "16-23"
+    cpu_shares: 128
     mem_limit: 5g
     pids_limit: 180
     volumes:

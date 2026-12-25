@@ -12,6 +12,7 @@ import time
 import uuid
 
 from . import engine, storage
+from .governor import Budget
 
 STATE = Path('/state')
 STATUS = Path('/status')
@@ -131,6 +132,7 @@ def headroom(root):
 class Worker:
     def __init__(self, db):
         self.db=db
+        self.budget=Budget(os.sched_getaffinity(0))
         self.stats=summary(db)
         self.event={}
         self.name=None
@@ -148,6 +150,7 @@ class Worker:
                     'provisional':False,'percent':0}
         payload=dict(updated=time.time(),state=state,reason=reason,name=self.name,**self.stats,
                      phase=self.event.get('phase'),cpu=self.cpu,disk=self.disk,
+                     cpus=self.budget.count,available=self.budget.total,
                      speed=self.event.get('speed'),**timing)
         tmp=STATUS/'status.tmp'
         tmp.write_text(json.dumps(payload,allow_nan=False))
@@ -163,7 +166,7 @@ class Worker:
     def checkpoint(self,proc=None):
         if STOP:
             raise Stop()
-        if proc and time.monotonic()-getattr(self,'sensor_time',0)<3:
+        if proc and time.monotonic()-getattr(self,'sensor_time',0)<1:
             return
         paused=False
         try:
@@ -174,7 +177,10 @@ class Worker:
                 reason=''
                 try:
                     self.cpu,self.disk,n=sensors()
-                    if self.counter is not None and n is not None and n>self.counter:
+                    throttled=self.counter is not None and n is not None and n>self.counter
+                    if self.cpu is not None:
+                        self.budget.adjust(self.cpu,throttled,now)
+                    if throttled:
                         self.cool_until=now+90
                     self.counter=n
                     if self.cpu is None or self.disk is None:
@@ -190,6 +196,8 @@ class Worker:
                 if self.source and headroom(self.source.parent)<=0:
                     raise Reserve()
                 if not reason:
+                    if proc and proc.poll() is None:
+                        self.budget.apply(proc)
                     if paused or now-self.last>=10:
                         self.emit('running')
                     return
@@ -264,7 +272,7 @@ class Worker:
         journal=None
         try:
             result=engine.encode(p,temp,downscale=bool(r['uhd']),
-                                 config=dict(threads=3,crf_hd=18,crf_uhd=20,preset='medium',min_savings=.1),
+                                 config=dict(threads=self.budget.total,crf_hd=18,crf_uhd=20,preset='medium',min_savings=.1),
                                  checkpoint=self.checkpoint,progress=self.progress)
             self.checkpoint()
             journal=storage.prepare(p,temp,target,stamp,adjacent)

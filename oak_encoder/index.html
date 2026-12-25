@@ -58,7 +58,7 @@ function draw(d){
  set('speed',live && d.speed && d.speed!=='N/A'?d.speed+' playback speed':'');
  set('done',c.done||0);set('kept',kept);set('errors',c.failed||0);
  set('saved',d.saved>=1e12?(d.saved/1e12).toFixed(2)+' TB':(d.saved/1e9).toFixed(1)+' GB');
- set('temps',d.cpu!=null?'CPU '+d.cpu+'°C · Hottest drive '+d.disk+'°C':'');
+ set('temps',d.cpu!=null?'CPU '+d.cpu+'°C · '+d.cpus+'/'+d.available+' CPUs allowed · Hottest drive '+d.disk+'°C':'');
  set('update',d.updated?'Updated '+new Date(d.updated*1000).toLocaleTimeString():'Awaiting heartbeat');
 }
 async function refresh(){try{let r=await fetch('/status.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();draw(await r.json())}catch{draw({state:'stale',reason:'Waiting for the status service'})}finally{setTimeout(refresh,10000)}}refresh();
