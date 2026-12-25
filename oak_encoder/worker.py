@@ -87,7 +87,7 @@ def summary(db):
 
 
 def estimates(stats, event, elapsed, down):
-    """Use wall time, including cooling. Keep estimates provisional on a cold queue."""
+    """Use wall time, including pauses. Keep estimates provisional on a cold queue."""
     rate = stats['rates'][down]
     phase = event.get('phase')
     fraction = event.get('percent',0)/100
@@ -133,6 +133,7 @@ class Worker:
     def __init__(self, db):
         self.db=db
         self.budget=Budget(os.sched_getaffinity(0))
+        self.thermal_control=os.getenv("THERMAL_CONTROL", "on") != "off"
         self.stats=summary(db)
         self.event={}
         self.name=None
@@ -150,7 +151,8 @@ class Worker:
                     'provisional':False,'percent':0}
         payload=dict(updated=time.time(),state=state,reason=reason,name=self.name,**self.stats,
                      phase=self.event.get('phase'),cpu=self.cpu,disk=self.disk,
-                     cpus=self.budget.count,available=self.budget.total,
+                     cpus=self.budget.count,available=os.cpu_count() or self.budget.total,
+                     thermal_control=self.thermal_control,
                      speed=self.event.get('speed'),**timing)
         tmp=STATUS/'status.tmp'
         tmp.write_text(json.dumps(payload,allow_nan=False))
@@ -177,6 +179,9 @@ class Worker:
                 reason=''
                 try:
                     self.cpu,self.disk,n=sensors()
+                except (OSError,ValueError):
+                    self.cpu=self.disk=n=None
+                if self.thermal_control:
                     throttled=self.counter is not None and n is not None and n>self.counter
                     if self.cpu is not None:
                         self.budget.adjust(self.cpu,throttled,now)
@@ -189,14 +194,12 @@ class Worker:
                         reason='Cooling the CPU'
                     elif self.disk >= (57 if paused else 60):
                         reason='Cooling the drives'
-                except (OSError,ValueError):
-                    reason='Waiting for host temperature sensors'
                 if (STATE/'pause').exists():
                     reason='Paused by administrator'
                 if self.source and headroom(self.source.parent)<=0:
                     raise Reserve()
                 if not reason:
-                    if proc and proc.poll() is None:
+                    if self.thermal_control and proc and proc.poll() is None:
                         self.budget.apply(proc)
                     if paused or now-self.last>=10:
                         self.emit('running')

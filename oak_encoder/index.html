@@ -31,7 +31,7 @@ footer{flex-wrap:wrap;padding:0 4px;font-size:13px}#details{font-size:13px;color
 <div class="row muted"><span id="pc"></span><span id="speed"></span></div>
 <div class="stats"><div>Converted<strong id="done">—</strong></div><div>Kept original<strong id="kept">—</strong></div><div>Errors<strong id="errors">—</strong></div><div>Saved<strong id="saved">—</strong></div></div>
 </article></section>
-<footer><span id="temps"></span><span id="update"></span></footer><p id="details">Estimates include verification and cooling time. Skipped files can shorten the queue. Savings exclude blocks retained by snapshots.</p>
+<footer><span id="temps"></span><span id="update"></span></footer><p id="details">Estimates include verification and pauses. Skipped files can shorten the queue. Savings exclude blocks retained by snapshots.</p>
 </main>
 <script>
 const el=id=>document.getElementById(id), set=(id,v)=>el(id).textContent=v;
@@ -58,7 +58,7 @@ function draw(d){
  set('speed',live && d.speed && d.speed!=='N/A'?d.speed+' playback speed':'');
  set('done',c.done||0);set('kept',kept);set('errors',c.failed||0);
  set('saved',d.saved>=1e12?(d.saved/1e12).toFixed(2)+' TB':(d.saved/1e9).toFixed(1)+' GB');
- set('temps',d.cpu!=null?'CPU '+d.cpu+'°C · '+d.cpus+'/'+d.available+' CPUs allowed · Hottest drive '+d.disk+'°C':'');
+ set('temps',[d.cpu!=null && 'CPU '+d.cpu+'°C',d.cpus && d.cpus+'/'+d.available+(d.thermal_control===false?' CPUs fixed':' CPUs allowed'),d.disk!=null && 'Hottest drive '+d.disk+'°C'].filter(Boolean).join(' · '));
  set('update',d.updated?'Updated '+new Date(d.updated*1000).toLocaleTimeString():'Awaiting heartbeat');
 }
 async function refresh(){try{let r=await fetch('/status.json',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();draw(await r.json())}catch{draw({state:'stale',reason:'Waiting for the status service'})}finally{setTimeout(refresh,10000)}}refresh();

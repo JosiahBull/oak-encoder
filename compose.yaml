@@ -14,6 +14,10 @@ services:
     <<: *base
     network_mode: none
     stop_grace_period: 45s
+    # One logical CPU per physical core on Oak (8 P-cores, 12 E-cores).
+    cpuset: "0,2,4,6,8,10,12,14,16-27"
+    environment:
+      THERMAL_CONTROL: "off"
     cpu_shares: 128
     mem_limit: 5g
     pids_limit: 180

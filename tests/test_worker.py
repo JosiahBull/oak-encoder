@@ -27,6 +27,37 @@ class Jobs(unittest.TestCase):
         worker.seed(self.db,self.queue)
         self.w=worker.Worker(self.db)
 
+    @patch.dict(os.environ, THERMAL_CONTROL="off")
+    @patch.object(os, 'sched_getaffinity', return_value=set(range(20)))
+    @patch.object(os, 'cpu_count', return_value=28)
+    @patch.object(worker,'headroom',return_value=10**12)
+    def test_fixed_cpus(self,*_):
+        w=worker.Worker(self.db)
+        def encode(p,tmp,**kw):
+            self.assertEqual(kw['config']['threads'],20)
+            with patch.object(worker,'sensors',side_effect=[(95,66,1),(99,68,2),OSError()]), \
+                 patch.object(worker.time,'sleep',side_effect=AssertionError("thermal pause")), \
+                 patch.object(w.budget,'apply',side_effect=AssertionError("dynamic affinity")):
+                for _ in range(3):
+                    w.sensor_time=0
+                    w.checkpoint(proc=unittest.mock.Mock())
+                    w.emit('running')
+                    s=json.loads((self.base/'status.json').read_text())
+                    self.assertEqual((s['cpus'],s['available'],s['thermal_control']),(20,28,False))
+            tmp.write_bytes(b'ok')
+            return {'saved_bytes':6}
+        with patch.object(engine,'encode',encode):
+            w.loop()
+        self.assertEqual(worker.summary(self.db)['counts'],{'done':1})
+
+    @patch.dict(os.environ, THERMAL_CONTROL="off")
+    def test_manual_pause_preserved(self):
+        (self.base/'pause').touch()
+        w=worker.Worker(self.db)
+        with patch.object(worker.time,'sleep',side_effect=worker.Stop), self.assertRaises(worker.Stop):
+            w.checkpoint()
+        self.assertEqual(json.loads((self.base/'status.json').read_text())['reason'],'Paused by administrator')
+
     def test_eta(self):
         stats=dict(seconds=[200,100],rates=[1,None],counts={'running':1})
         d=worker.estimates(stats,dict(duration=100,phase='encode',percent=50),90,1)
