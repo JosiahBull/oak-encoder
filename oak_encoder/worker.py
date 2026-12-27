@@ -223,6 +223,11 @@ class Worker:
                             (state,time.time(),*cols.values(),str(path)))
 
     def recover(self):
+        # Retry only the specific skip emitted by older releases. process()
+        # still validates the manifest before opening a source.
+        with self.db:
+            self.db.execute("""update jobs set state='queued',message=NULL
+                               where state='skipped' and message='Hardlinked file'""")
         for r in self.db.execute("select * from jobs where state in ('running','committing')").fetchall():
             p=Path(r['path'])
             if r['state']=='committing':
@@ -250,8 +255,6 @@ class Worker:
         p=Path(r['path'])
         if not storage.valid(p,ROOTS) or not p.is_file():
             raise engine.Skip('Missing, moved or unsupported path')
-        if p.stat().st_nlink!=1:
-            raise engine.Skip('Hardlinked file')
         stamp=storage.fingerprint(p)
         if (not r['subs'] or not (SUBS/'done.jsonl').exists()) and (stamp[2]!=r['size'] or (r['inode'] and stamp[1]!=r['inode'])):
             # A fresh upgrade must not inherit the earlier file's queue entry.
@@ -279,8 +282,11 @@ class Worker:
                                  checkpoint=self.checkpoint,progress=self.progress)
             self.checkpoint()
             journal=storage.prepare(p,temp,target,stamp,adjacent)
+            # The original still consumes space until the last link is gone.
+            shared = p.lstat().st_nlink > 1
+            result['shared_source'] = shared
             self.update(p,'committing',journal=journal,metrics=json.dumps(result),
-                        elapsed=time.monotonic()-self.start,saved=result['saved_bytes'])
+                        elapsed=time.monotonic()-self.start,saved=0 if shared else result['saved_bytes'])
         finally:
             if not journal:
                 temp.unlink(missing_ok=True)

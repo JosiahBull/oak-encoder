@@ -75,6 +75,9 @@ class Jobs(unittest.TestCase):
         self.assertEqual(self.p.read_bytes(),b'original')
 
     def test_replay(self):
+        download=self.base/'download.mkv'
+        os.link(self.p,download)
+        original=storage.fingerprint(download)
         sub=self.p.with_suffix('.en.srt')
         sub.write_bytes(b'text')
         tmp=self.base/'tmp'
@@ -89,6 +92,61 @@ class Jobs(unittest.TestCase):
         self.assertFalse(self.p.exists())
         self.assertEqual(dst.read_bytes(),b'new')
         self.assertEqual(dst.with_suffix('.en.srt').read_bytes(),b'text')
+        self.assertEqual(storage.fingerprint(download),original)
+        self.assertEqual(download.read_bytes(),b'original')
+        self.assertFalse(dst.samefile(download))
+        self.assertIsNone(self.w.next())
+
+    @patch.object(worker,'sensors',return_value=(45,40,0))
+    @patch.object(worker,'headroom',return_value=10**12)
+    def test_retry_hardlink_skip_and_publish(self,*_):
+        download=self.base/'download.mkv'
+        os.link(self.p,download)
+        self.w.update(self.p,'skipped',message='Hardlinked file')
+        def encode(p,tmp,**kw):
+            tmp.write_bytes(b'new')
+            return {'saved_bytes':5}
+        with patch.object(engine,'encode',encode):
+            self.w.loop()
+        self.assertEqual(storage.renamed(self.p,True).read_bytes(),b'new')
+        self.assertEqual(download.read_bytes(),b'original')
+        self.assertEqual(worker.summary(self.db)['saved'],0)
+        self.assertEqual(worker.summary(self.db)['counts'],{'done':1})
+
+    def test_same_path_replay_keeps_other_link(self):
+        other=self.base/'other.mkv'
+        os.link(self.p,other)
+        original=storage.fingerprint(other)
+        tmp=self.base/'tmp'
+        tmp.write_bytes(b'encoded')
+        j=storage.prepare(self.p,tmp,self.p,original,[])
+        storage.finish(j)
+        storage.finish(j)
+        self.assertEqual(self.p.read_bytes(),b'encoded')
+        self.assertFalse(self.p.samefile(other))
+        self.assertEqual(storage.fingerprint(other),original)
+        self.assertEqual(other.read_bytes(),b'original')
+
+    def test_reject_staging_alias_and_changed_source(self):
+        tmp=self.base/'tmp'
+        os.link(self.p,tmp)
+        stamp=storage.fingerprint(self.p)
+        with self.assertRaises(storage.Conflict):
+            storage.prepare(self.p,tmp,self.p,stamp,[])
+        tmp.unlink()
+        tmp.write_bytes(b'encoded')
+        download=self.base/'download.mkv'
+        os.link(self.p,download)
+        j=storage.prepare(self.p,tmp,self.p,stamp,[])
+        download.write_bytes(b'changed during commit')
+        with self.assertRaises(storage.Conflict):
+            storage.finish(j)
+        self.assertTrue(self.p.samefile(download))
+        self.assertEqual(download.read_bytes(),b'changed during commit')
+
+    def test_other_skips_are_not_retried(self):
+        self.w.update(self.p,'skipped',message='Already compact')
+        self.w.recover()
         self.assertIsNone(self.w.next())
 
     def test_collisions(self):

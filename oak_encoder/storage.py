@@ -60,12 +60,19 @@ def sidecars(source, target):
 
 
 def ensure_unchanged(source, expected):
-    if fingerprint(source) != expected or source.stat().st_nlink != 1:
-        raise Conflict("Source changed or hardlinked")
+    # A download can gain or lose another name while we encode. Only the
+    # library entry is replaced, and its inode and contents must stay stable.
+    if fingerprint(source) != expected:
+        raise Conflict("Source changed")
 
 
 def prepare(source, temp, target, expected, adjacent):
     ensure_unchanged(source, expected)
+    # Metadata writes below must never touch the source or any shared inode.
+    staged = fingerprint(temp)
+    if (temp.parent != source.parent or target.parent != source.parent or
+            staged[:2] == expected[:2] or temp.lstat().st_nlink != 1):
+        raise Conflict("Unsafe staging file")
     if target != source and os.path.lexists(target):
         raise Conflict("Destination already exists")
     if adjacent != sidecars(source, target):
